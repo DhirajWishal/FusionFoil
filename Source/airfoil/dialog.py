@@ -8,13 +8,17 @@ import adsk.core as core
 import adsk.fusion as fusion
 
 from . import AirfoilError
+from .database import catalog, search_profiles
 from .fusion_utils import listen, native
-from .profiles import CUSTOM, PROFILES
+from .profiles import CUSTOM
 from .settings import (
     DEFAULTS, MAX_POINTS, MIN_POINTS, PREFERENCES, input_signature, read_json,
     resolve_settings, save_airfoil, save_preferences,
 )
 from .sketch import TOLERANCE, create_spline, outline, update_spline, verify_outline
+
+
+PROFILE_LIST_LIMIT = 60
 
 
 class AirfoilDialog:
@@ -29,14 +33,27 @@ class AirfoilDialog:
         defaults = {**DEFAULTS, **read_json(PREFERENCES)}
         if defaults["mode"] not in ("Create", "Update"):
             defaults["mode"] = DEFAULTS["mode"]
-        if defaults["profile"] not in PROFILES:
-            defaults["profile"] = DEFAULTS["profile"]
+        database_message = ""
+        try:
+            self.profile_entries = catalog()
+        except AirfoilError as error:
+            self.profile_entries = {}
+            database_message = str(error)
+        preferred = defaults["profile"]
+        if not isinstance(preferred, str) or (preferred != CUSTOM and preferred not in self.profile_entries):
+            preferred = DEFAULTS["profile"] if self.profile_entries else CUSTOM
 
         self.mode = self.dropdown("mode", "Mode", ("Create", "Update"), defaults["mode"])
         self.spline = self.selection("spline", "Fit-point spline", "Select the spline to update.", "SketchCurves")
         self.leading = self.selection("leading", "Leading edge", "Select the first chord point.", "SketchPoints")
         self.trailing = self.selection("trailing", "Trailing edge", "Select the second chord point.", "SketchPoints")
-        self.profile = self.dropdown("profile", "Airfoil", PROFILES, defaults["profile"])
+        self.profile_search = self.inputs.addStringValueInput("profile_search", "Find airfoil", "")
+        self.profile_search.tooltip = f"Search by name or filename. Up to {PROFILE_LIST_LIMIT} matches are shown."
+        self.profile_search.isVisible = bool(self.profile_entries)
+        self.profile = self.dropdown("profile", "Airfoil", (), None)
+        self.populate_profiles(preferred)
+        if database_message:
+            self.inputs.addTextBoxCommandInput("database_status", "", html.escape(database_message), 2, True)
         self.code = self.inputs.addStringValueInput("code", "NACA code", defaults["code"])
         self.count = self.inputs.addStringValueInput("count", "Fit points", defaults["count"])
         self.count.tooltip = f"{MIN_POINTS} to {MAX_POINTS} distinct fit points. Accepts a unitless Fusion expression."
@@ -68,18 +85,44 @@ class AirfoilDialog:
         field.setSelectionLimits(1, 1)
         return field
 
+    def selected_profile(self):
+        choice = self.profile.selectedItem
+        return self.profile_ids.get(choice.name) if choice else None
+
+    def populate_profiles(self, preferred):
+        query = self.profile_search.value.strip()
+        matches = search_profiles(self.profile_entries.values(), query)
+        shown = matches[:PROFILE_LIST_LIMIT]
+        current = self.profile_entries.get(preferred)
+        if current in matches and current not in shown:
+            shown[-1] = current
+        self.profile_ids = {entry.label: entry.identifier for entry in shown}
+        if not query:
+            self.profile_ids[CUSTOM] = CUSTOM
+        items = self.profile.listItems
+        items.clear()
+        selected = preferred if preferred in self.profile_ids.values() else next(iter(self.profile_ids.values()), None)
+        if selected is None:
+            items.add("No matching airfoils", True)
+        else:
+            for label, identifier in self.profile_ids.items():
+                items.add(label, identifier == selected)
+
     def update_visibility(self):
         update = self.mode.selectedItem.name == "Update"
         if self.spline.isVisible != update:
             self.spline.isVisible = update
         self.spline.setSelectionLimits(int(update), 1)
-        self.code.isVisible = self.profile.selectedItem.name == CUSTOM
+        self.code.isVisible = self.selected_profile() == CUSTOM
         self.flip.isEnabled = not self.flip_expression.value.strip()
         self.command.okButtonText = "Update" if update else "Create"
 
     def settings(self):
+        profile = self.selected_profile()
+        if profile is None:
+            raise AirfoilError("No airfoils match this search.")
         return {
-            "mode": self.mode.selectedItem.name, "profile": self.profile.selectedItem.name,
+            "mode": self.mode.selectedItem.name, "profile": profile,
             "code": self.code.value.strip(), "count": self.count.value.strip(),
             "flip": self.flip.value, "flip_expression": self.flip_expression.value.strip(),
             "watch": self.watch.value,
@@ -113,7 +156,9 @@ class AirfoilDialog:
 
     def changed(self, args):
         field = args.input
-        if field.id in ("mode", "profile", "flip_expression"):
+        if field.id == "profile_search":
+            self.populate_profiles(self.selected_profile())
+        if field.id in ("mode", "profile", "profile_search", "flip_expression"):
             self.update_visibility()
         selection = core.SelectionCommandInput.cast(field)
         if field.id == "mode" or (selection and selection.selectionCount):

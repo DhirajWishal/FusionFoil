@@ -1,93 +1,24 @@
-"""Sample normalized NACA and MH 60 airfoil profiles using standard Python."""
+"""Sample normalized airfoil profiles using standard Python."""
 
 from bisect import bisect_right
+from functools import lru_cache
+from itertools import accumulate
 import math
+
+from . import AirfoilError
+from .database import UIUC_PREFIX, coordinates
 
 
 CUSTOM = "Custom NACA 4-digit"
-PROFILES = (
-    "NACA 0006", "NACA 0009", "NACA 0012", "NACA 0015", "NACA 0018",
-    "NACA 1408", "NACA 2412", "NACA 2415", "NACA 4412", "NACA 4415",
-    "MH 60", CUSTOM,
-)
+NOSE = (0.0, 0.0)
+TAIL = (1.0, 0.0)
+TRAILING_EDGE_TOLERANCE = 1e-5  # Fraction of the chord.
 
 
-# Martin Hepperle's MH 60 section, UIUC Airfoil Coordinates Database.
-# https://m-selig.ae.illinois.edu/ads/coord/mh60.dat
-MH60 = """
-1.00000000  0.00000000
-0.99666580 -0.00010721
-0.98657699 -0.00021857
-0.96985338  0.00016906
-0.94694030  0.00139128
-0.91831569  0.00361553
-0.88456977  0.00701751
-0.84646618  0.01162313
-0.80476307  0.01726953
-0.76017397  0.02372635
-0.71339610  0.03070281
-0.66509436  0.03783692
-0.61580456  0.04470067
-0.56592867  0.05096619
-0.51585200  0.05640144
-0.46593824  0.06087194
-0.41660837  0.06433255
-0.36833791  0.06674160
-0.32159784  0.06804728
-0.27685111  0.06819799
-0.23450489  0.06712378
-0.19489756  0.06480794
-0.15834304  0.06127542
-0.12511624  0.05659207
-0.09547170  0.05085765
-0.06963185  0.04419104
-0.04775994  0.03671156
-0.02991067  0.02861875
-0.01614537  0.02022454
-0.00650380  0.01192520
-0.00155861  0.00520084
-0.00063331  0.00307449
-0.00010922  0.00111324
-0.00000058 -0.00007665
-0.00014333 -0.00112647
-0.00061755 -0.00210560
-0.00141059 -0.00311039
-0.00306610 -0.00465456
-0.00522627 -0.00623727
-0.00629135 -0.00692140
-0.01755374 -0.01218235
-0.03382614 -0.01721270
-0.05485182 -0.02179248
-0.08041207 -0.02573528
-0.11030623 -0.02887570
-0.14435698 -0.03112840
-0.18232147 -0.03248771
-0.22391347 -0.03299586
-0.26875457 -0.03275882
-0.31638866 -0.03186979
-0.36631877 -0.03043106
-0.41801505 -0.02855000
-0.47089651 -0.02636136
-0.52434002 -0.02397326
-0.57770187 -0.02149393
-0.63032585 -0.01899669
-0.68156522 -0.01655011
-0.73078910 -0.01419344
-0.77739590 -0.01196792
-0.82081805 -0.00989681
-0.86051691 -0.00801475
-0.89599003 -0.00632325
-0.92679048 -0.00482388
-0.95253024 -0.00349330
-0.97288501 -0.00230894
-0.98765801 -0.00120259
-0.99681811 -0.00032621
-1.00000000  0.00000000
-"""
-
-
+@lru_cache(maxsize=1)
 def mh60_surfaces():
-    rows = [tuple(map(float, line.split())) for line in MH60.strip().splitlines()]
+    # Preserve the interpolation used by previously saved MH 60 airfoils.
+    rows = coordinates(UIUC_PREFIX + "mh60")
     nose = min(range(len(rows)), key=lambda index: rows[index][0])
     x0, y0 = rows[nose]
     dx, dy = 1.0 - x0, -y0
@@ -101,9 +32,6 @@ def mh60_surfaces():
         ]
 
     return normalize(rows[nose::-1]), normalize(rows[nose:])
-
-
-MH60_SURFACES = mh60_surfaces()
 
 
 def interpolate_surface(surface, x):
@@ -137,7 +65,7 @@ def section_point(profile, x, upper):
     if x == 0.0 or x == 1.0:
         return x, 0.0
     if profile == "MH 60":
-        return x, interpolate_surface(MH60_SURFACES[0 if upper else 1], x)
+        return x, interpolate_surface(mh60_surfaces()[0 if upper else 1], x)
 
     # NACA 4-digit mean line and thickness, using the closed trailing edge.
     camber, location = int(profile[0]) / 100.0, int(profile[1]) / 10.0
@@ -155,9 +83,60 @@ def section_point(profile, x, upper):
     return x - side * math.sin(angle), mean_y + side * math.cos(angle)
 
 
+def database_surfaces(profile):
+    points = coordinates(profile)
+    tail_x, tail_y = ((a + b) / 2 for a, b in zip(points[0], points[-1]))
+    nose_index = max(range(len(points)), key=lambda index: math.dist(points[index], (tail_x, tail_y)))
+    nose_x, nose_y = points[nose_index]
+    dx, dy = tail_x - nose_x, tail_y - nose_y
+    scale = dx * dx + dy * dy
+    if not scale or not 0 < nose_index < len(points) - 1:
+        raise AirfoilError("The coordinate file must trace both sides of an airfoil from the trailing edge.")
+
+    normalized = [
+        (((x - nose_x) * dx + (y - nose_y) * dy) / scale,
+         ((y - nose_y) * dx - (x - nose_x) * dy) / scale)
+        for x, y in points
+    ]
+    # The supplied 30P-30N elements run clockwise. Use upper-to-lower order for every profile.
+    area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2)
+               in zip(normalized, normalized[1:] + normalized[:1]))
+    if area < 0:
+        return normalized[nose_index:], normalized[nose_index::-1]
+    return normalized[nose_index::-1], normalized[nose_index:]
+
+
+def sample_surface(points, intervals):
+    # Arc length keeps the coordinate order, including overhangs at rounded noses.
+    distances = list(accumulate((math.dist(a, b) for a, b in zip(points, points[1:])), initial=0.0))
+    blunt = math.dist(points[-1], TAIL) > TRAILING_EDGE_TOLERANCE
+    if blunt:
+        intervals -= 1  # Reserve one interval from the surface endpoint to the seam.
+    samples = [NOSE]
+    for index in range(1, intervals):
+        distance = distances[-1] * (1.0 - math.cos(math.pi * index / intervals)) / 2.0
+        after = bisect_right(distances, distance)
+        before = after - 1
+        fraction = (distance - distances[before]) / (distances[after] - distances[before])
+        samples.append(tuple(a + fraction * (b - a) for a, b in zip(points[before], points[after])))
+    if blunt:
+        samples.append(points[-1])
+    samples.append(TAIL)
+    return samples
+
+
 def section_outline(profile, count, flipped):
     first = count // 2
     last = count - first
+
+    if profile.startswith(UIUC_PREFIX):
+        upper, lower = database_surfaces(profile)
+        if flipped:
+            upper, lower = lower, upper
+        points = sample_surface(upper, first)[:0:-1] + sample_surface(lower, last)
+        if flipped:
+            points = [(x, -y) for x, y in points]
+        return points, first
 
     def point(x, upper):
         x, y = section_point(profile, x, upper != flipped)

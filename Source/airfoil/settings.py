@@ -9,6 +9,7 @@ from uuid import uuid4
 import adsk.fusion as fusion
 
 from . import AirfoilError
+from .database import UIUC_PREFIX, profile_entry
 from .fusion_utils import native
 from .profiles import CUSTOM
 
@@ -18,7 +19,7 @@ ATTRIBUTE = "Airfoil.v1"
 PREFERENCES = Path.home() / ".fusion-airfoil.json"
 MIN_POINTS, MAX_POINTS = 9, 121
 DEFAULTS = {
-    "mode": "Create", "profile": "NACA 2412", "code": "2412",
+    "mode": "Create", "profile": "uiuc:naca2412", "code": "2412",
     "count": "41", "flip": False, "flip_expression": "", "watch": False,
 }
 
@@ -47,13 +48,20 @@ def integer_expression(design, expression, label, minimum, maximum):
 
 def resolve_settings(design, settings):
     profile = settings["profile"]
+    if not isinstance(profile, str):
+        raise AirfoilError("Choose an airfoil from the database or enter a custom NACA 4-digit code.")
     if profile == CUSTOM:
         code = integer_expression(design, settings["code"], "NACA code", 1, 9999)
         profile = f"{code:04d}"
     elif profile.startswith("NACA "):
         profile = profile[5:]
-    if profile != "MH 60" and (profile[2:] == "00" or (profile[0] != "0" and profile[1] == "0")):
-        raise AirfoilError("Use nonzero NACA thickness and a camber location for a cambered section.")
+    if profile.startswith(UIUC_PREFIX):
+        profile_entry(profile)
+    elif profile != "MH 60":
+        if not re.fullmatch(r"[0-9]{4}", profile):
+            raise AirfoilError("Choose an airfoil from the database or enter a custom NACA 4-digit code.")
+        if profile[2:] == "00" or (profile[0] != "0" and profile[1] == "0"):
+            raise AirfoilError("Use nonzero NACA thickness and a camber location for a cambered section.")
     count = integer_expression(design, settings["count"], "Fit points", MIN_POINTS, MAX_POINTS)
     flip = settings["flip"]
     if settings["flip_expression"]:

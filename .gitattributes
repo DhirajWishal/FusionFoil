@@ -1,0 +1,2 @@
+# Keep the upstream UIUC coordinate files byte-for-byte across checkouts.
+Database/*.dat -text -whitespace
