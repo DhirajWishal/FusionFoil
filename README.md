@@ -5,8 +5,10 @@ FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sk
 ## Install the add-in
 
 1. In Fusion, open **Utilities → Scripts and Add-Ins** and create a Python add-in named `FusionFoil`. Stop it if it is running.
-2. In the add-in folder Fusion created, replace `FusionFoil.py` with [Source/FusionFoil.py](Source/FusionFoil.py) and `FusionFoil.manifest` with the [repository manifest](FusionFoil.manifest). Keep both files next to each other.
+2. Copy [FusionFoil.py](Source/FusionFoil.py), the entire [airfoil package](Source/airfoil), and [FusionFoil.manifest](FusionFoil.manifest) into the add-in folder Fusion created. Keep the two files and the `airfoil` folder next to each other.
 3. Run **FusionFoil** from the **Add-Ins** tab. Enable **Run on Startup** if you want it to start with Fusion.
+
+To run FusionFoil as a one-off script, create a Python script named `FusionFoil`, copy in `FusionFoil.py` and the `airfoil` folder, and keep Fusion's generated script manifest. Start the script while editing a sketch. Automatic updates and **Compute All** integration require the add-in.
 
 ## Create and update an airfoil
 
@@ -17,10 +19,12 @@ FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sk
 
 ## Develop locally
 
-The Fusion API (`adsk`) is provided by Autodesk Fusion. You can check Python syntax and validate the manifest outside Fusion with these commands from the repository root.
+[FusionFoil.py](Source/FusionFoil.py) contains Fusion's `run` and `stop` entry points. [profiles.py](Source/airfoil/profiles.py) samples normalized sections and runs without Fusion. [sketch.py](Source/airfoil/sketch.py) places those sections on a chord and edits splines. [settings.py](Source/airfoil/settings.py) resolves expressions and saves settings, [dialog.py](Source/airfoil/dialog.py) handles the Airfoil command, and [session.py](Source/airfoil/session.py) handles automatic refresh and **Compute All**.
+
+The Fusion API (`adsk`) is provided by Autodesk Fusion. Run these checks from the repository root to check Python syntax and validate the manifest outside Fusion.
 
 ```sh
-python -m py_compile Source/FusionFoil.py
+python -m compileall -q Source
 python -m json.tool FusionFoil.manifest
 ```
 
