@@ -1,0 +1,9 @@
+# Python bytecode and local virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local operating system files
+.DS_Store
+Thumbs.db

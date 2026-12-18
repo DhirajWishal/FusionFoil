@@ -1,0 +1,12 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "4d214d57-6457-4d1c-acfe-3bc43ce90118",
+  "description": {
+    "": "Create and update airfoil splines from sketch chord points."
+  },
+  "version": "1.0.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}
