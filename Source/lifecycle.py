@@ -1,6 +1,5 @@
-"""Autodesk Fusion entry points for the FusionFoil add-in and script."""
+"""Manage the FusionFoil add-in or script session."""
 
-from pathlib import Path
 import traceback
 
 import adsk
@@ -14,10 +13,10 @@ from .airfoil.settings import read_json
 _session = None
 
 
-def run(context):
+def run(context, *, manifest_path):
     global _session
     app = core.Application.get()
-    manifest = read_json(Path(__file__).with_suffix(".manifest"))
+    manifest = read_json(manifest_path)
     is_addin = manifest.get("type") == "addin"
     if not is_addin and not fusion.Sketch.cast(app.activeEditObject):
         app.userInterface.messageBox("Edit a sketch before running Airfoil.", "Airfoil")

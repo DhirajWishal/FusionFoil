@@ -8,11 +8,11 @@ FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sk
 
 ## Install the add-in
 
-1. In Fusion, open **Utilities → Scripts and Add-Ins** and create a Python add-in named `FusionFoil`. Stop it if it is running.
-2. Copy [FusionFoil.py](Source/FusionFoil.py), [FusionFoil.manifest](FusionFoil.manifest), the [airfoil package](Source/airfoil), and the [Database folder](Database) into the add-in folder Fusion created. Keep both folders beside `FusionFoil.py`.
-3. Run **FusionFoil** from the **Add-Ins** tab. Enable **Run on Startup** if you want it to start with Fusion.
+1. In Fusion, open **Utilities → Scripts and Add-Ins** and choose **+ → Script or add-in from device**.
+2. Select the `FusionFoil` repository folder containing [FusionFoil.py](FusionFoil.py), [FusionFoil.manifest](FusionFoil.manifest), `Source`, and `Database`.
+3. Select **FusionFoil** on the **Add-Ins** tab and click **Run**. Enable **Run on Startup** if you want it to start with Fusion.
 
-To run FusionFoil as a one-off script, create a Python script named `FusionFoil`, copy in `FusionFoil.py` and the `airfoil` and `Database` folders, and keep Fusion's generated script manifest. Start the script while editing a sketch. Automatic updates and **Compute All** integration require the add-in.
+To run FusionFoil as a one-off script, create a Python script named `FusionFoil`, copy in [FusionFoil.py](FusionFoil.py), [Source](Source), and [Database](Database), and keep Fusion's generated script manifest. Start the script while editing a sketch. Automatic updates and **Compute All** integration require the add-in.
 
 ## Create and update an airfoil
 
@@ -25,12 +25,12 @@ Database profiles use the leading edge and trailing-edge midpoint as chord ancho
 
 ## Develop locally
 
-[FusionFoil.py](Source/FusionFoil.py) contains Fusion's `run` and `stop` entry points. [database.py](Source/airfoil/database.py) reads the UIUC coordinates, and [profiles.py](Source/airfoil/profiles.py) samples normalized sections. [sketch.py](Source/airfoil/sketch.py) places those sections on a chord and edits splines. [settings.py](Source/airfoil/settings.py) resolves expressions and saves settings, [dialog.py](Source/airfoil/dialog.py) handles the Airfoil command, and [session.py](Source/airfoil/session.py) handles automatic refresh and **Compute All**.
+[FusionFoil.py](FusionFoil.py) exposes Fusion's `run` and `stop` hooks and passes the root manifest to [lifecycle.py](Source/lifecycle.py). [database.py](Source/airfoil/database.py) reads the UIUC coordinates, and [profiles.py](Source/airfoil/profiles.py) samples normalized sections. [sketch.py](Source/airfoil/sketch.py) places those sections on a chord and edits splines. [settings.py](Source/airfoil/settings.py) resolves expressions and saves settings, [dialog.py](Source/airfoil/dialog.py) handles the Airfoil command, and [session.py](Source/airfoil/session.py) handles automatic refresh and **Compute All**.
 
 The Fusion API (`adsk`) is provided by Autodesk Fusion. Run these checks from the repository root to check Python syntax and validate the manifest outside Fusion.
 
 ```sh
-python -m compileall -q Source
+python -m compileall -q FusionFoil.py Source
 python -m json.tool FusionFoil.manifest
 ```
 

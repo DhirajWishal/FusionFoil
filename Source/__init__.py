@@ -1,0 +1,1 @@
+"""FusionFoil add-in implementation."""
