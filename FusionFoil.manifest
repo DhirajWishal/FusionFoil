@@ -8,5 +8,6 @@
   "version": "1.0.0",
   "runOnStartup": false,
   "supportedOS": "windows|mac",
-  "editEnabled": true
+  "editEnabled": true,
+  "iconFilename": "Source/airfoil/resources/32x32@2x.png"
 }

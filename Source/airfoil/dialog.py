@@ -1,6 +1,7 @@
 """Fusion command dialog for creating and updating airfoils."""
 
 import html
+from pathlib import Path
 import traceback
 
 import adsk
@@ -8,11 +9,11 @@ import adsk.core as core
 import adsk.fusion as fusion
 
 from . import AirfoilError
-from .database import catalog, search_profiles
+from .database import UIUC_PREFIX, catalog, read_dat, search_profiles
 from .fusion_utils import listen, native
-from .profiles import CUSTOM
+from .profiles import CUSTOM, DAT, coordinate_surfaces
 from .settings import (
-    DEFAULTS, MAX_POINTS, MIN_POINTS, PREFERENCES, input_signature, read_json,
+    DEFAULTS, PREFERENCES, fit_point_limits, input_signature, read_json,
     resolve_settings, save_airfoil, save_preferences,
 )
 from .sketch import TOLERANCE, create_spline, outline, update_spline, verify_outline
@@ -31,6 +32,8 @@ class AirfoilDialog:
         self.selection_started = False
         self.inputs = command.commandInputs
         defaults = {**DEFAULTS, **read_json(PREFERENCES)}
+        dat_file = defaults.get("dat_file")
+        self.dat_file = dat_file if isinstance(dat_file, dict) and isinstance(dat_file.get("name"), str) else None
         if defaults["mode"] not in ("Create", "Update"):
             defaults["mode"] = DEFAULTS["mode"]
         database_message = ""
@@ -40,7 +43,9 @@ class AirfoilDialog:
             self.profile_entries = {}
             database_message = str(error)
         preferred = defaults["profile"]
-        if not isinstance(preferred, str) or (preferred != CUSTOM and preferred not in self.profile_entries):
+        if preferred == DAT and not self.dat_file:
+            preferred = CUSTOM
+        if not isinstance(preferred, str) or (preferred not in (CUSTOM, DAT) and preferred not in self.profile_entries):
             preferred = DEFAULTS["profile"] if self.profile_entries else CUSTOM
 
         self.mode = self.dropdown("mode", "Mode", ("Create", "Update"), defaults["mode"])
@@ -52,11 +57,14 @@ class AirfoilDialog:
         self.profile_search.isVisible = bool(self.profile_entries)
         self.profile = self.dropdown("profile", "Airfoil", (), None)
         self.populate_profiles(preferred)
+        browse = self.inputs.addBoolValueInput("browse_dat", "Open .dat File…", False, "", False)
+        browse.isFullWidth = True
         if database_message:
             self.inputs.addTextBoxCommandInput("database_status", "", html.escape(database_message), 2, True)
         self.code = self.inputs.addStringValueInput("code", "NACA code", defaults["code"])
         self.count = self.inputs.addStringValueInput("count", "Fit points", defaults["count"])
-        self.count.tooltip = f"{MIN_POINTS} to {MAX_POINTS} distinct fit points. Accepts a unitless Fusion expression."
+        self.taper = self.inputs.addBoolValueInput("taper", "Taper trailing edge", True, "", defaults["taper"])
+        self.taper.tooltip = "Blend both surfaces to the trailing point. Clear this to preserve a blunt edge from the coordinates."
         self.flip = self.inputs.addBoolValueInput("flip", "Flip up direction", True, "", defaults["flip"])
         self.flip_expression = self.inputs.addStringValueInput(
             "flip_expression", "Flip override", defaults["flip_expression"]
@@ -99,6 +107,8 @@ class AirfoilDialog:
         self.profile_ids = {entry.label: entry.identifier for entry in shown}
         if not query:
             self.profile_ids[CUSTOM] = CUSTOM
+        if self.dat_file:
+            self.profile_ids = {f"{self.dat_file['name']} (local file)": DAT, **self.profile_ids}
         items = self.profile.listItems
         items.clear()
         selected = preferred if preferred in self.profile_ids.values() else next(iter(self.profile_ids.values()), None)
@@ -113,7 +123,11 @@ class AirfoilDialog:
         if self.spline.isVisible != update:
             self.spline.isVisible = update
         self.spline.setSelectionLimits(int(update), 1)
-        self.code.isVisible = self.selected_profile() == CUSTOM
+        profile = self.selected_profile() or ""
+        self.code.isVisible = profile == CUSTOM
+        self.taper.isVisible = profile == DAT or profile.startswith(UIUC_PREFIX)
+        minimum, maximum = fit_point_limits(self.dat_file if profile == DAT else None)
+        self.count.tooltip = f"{minimum} to {maximum} distinct fit points. Accepts a unitless Fusion expression."
         self.flip.isEnabled = not self.flip_expression.value.strip()
         self.command.okButtonText = "Update" if update else "Create"
 
@@ -121,12 +135,15 @@ class AirfoilDialog:
         profile = self.selected_profile()
         if profile is None:
             raise AirfoilError("No airfoils match this search.")
-        return {
+        settings = {
             "mode": self.mode.selectedItem.name, "profile": profile,
             "code": self.code.value.strip(), "count": self.count.value.strip(),
             "flip": self.flip.value, "flip_expression": self.flip_expression.value.strip(),
-            "watch": self.watch.value,
+            "watch": self.watch.value, "taper": self.taper.value,
         }
+        if profile == DAT:
+            settings["dat_file"] = self.dat_file
+        return settings
 
     def selected(self, field, cls):
         if field.selectionCount:
@@ -156,6 +173,9 @@ class AirfoilDialog:
 
     def changed(self, args):
         field = args.input
+        if field.id == "browse_dat":
+            self.browse_dat()
+            return
         if field.id == "profile_search":
             self.populate_profiles(self.selected_profile())
         if field.id in ("mode", "profile", "profile_search", "flip_expression"):
@@ -163,6 +183,28 @@ class AirfoilDialog:
         selection = core.SelectionCommandInput.cast(field)
         if field.id == "mode" or (selection and selection.selectionCount):
             self.focus_next_selection()
+        self.show_status(self.validation_message())
+
+    def browse_dat(self):
+        ui = self.session.ui
+        picker = ui.createFileDialog()
+        picker.title = "Open Airfoil Coordinates"
+        picker.filter = "Airfoil coordinate files (*.dat)"
+        picker.isMultiSelectEnabled = False
+        if picker.showOpen() != core.DialogResults.DialogOK:
+            return
+        path = Path(picker.filename)
+        try:
+            points, coordinate_count = read_dat(path)
+            coordinate_surfaces(points)
+        except AirfoilError as error:
+            ui.messageBox(str(error), "FusionFoil")
+            return
+        self.dat_file = {"name": path.name, "points": points, "coordinate_count": coordinate_count}
+        self.profile_search.value = ""
+        self.populate_profiles(DAT)
+        self.count.value = str(coordinate_count)
+        self.update_visibility()
         self.show_status(self.validation_message())
 
     def show_status(self, message):

@@ -12,14 +12,14 @@ from .profiles import section_outline
 TOLERANCE = 1e-6  # Fusion sketch lengths are in cm.
 
 
-def outline(profile, count, flipped, nose, tail):
+def outline(profile, count, flipped, taper, nose, tail):
     dx, dy = tail.x - nose.x, tail.y - nose.y
     if max(abs(nose.z), abs(tail.z)) > TOLERANCE:
         raise AirfoilError("Select chord points on the sketch plane.")
     if math.hypot(dx, dy) <= TOLERANCE:
         raise AirfoilError("The leading and trailing edge points must be distinct.")
 
-    section, nose_index = section_outline(profile, count, flipped)
+    section, nose_index = section_outline(profile, count, flipped, taper)
     points = [
         core.Point3D.create(nose.x + dx * x - dy * y, nose.y + dy * x + dx * y, 0)
         for x, y in section
@@ -82,8 +82,12 @@ def insert_point(spline, points, first, last):
     ok, start, end = evaluator.getParameterExtents()
     if not ok:
         raise AirfoilError("Fusion could not evaluate the selected spline.")
+    # Split the largest physical gap. Equal parameter intervals can represent very different lengths.
+    gap = max(
+        range(first, last), key=lambda index: points[index].geometry.distanceTo(points[index + 1].geometry)
+    )
     parameters = []
-    for index in range(first, last + 1):
+    for index in (gap, gap + 1):
         if index == 0 or index == len(points) - 1:
             parameters.append(start if index == 0 else end)
         else:
@@ -91,7 +95,7 @@ def insert_point(spline, points, first, last):
             if not ok:
                 raise AirfoilError("Fusion could not locate an existing fit point on the spline.")
             parameters.append(parameter)
-    low, high = max(zip(parameters, parameters[1:]), key=lambda pair: pair[1] - pair[0])
+    low, high = parameters
     if high <= low:
         raise AirfoilError("Fusion could not find room for another fit point.")
     point = spline.addFitPoint((low + high) / 2)
@@ -150,9 +154,9 @@ def endpoint_coincidence(start, end):
 
 def trailing_edge_matches(spline, target):
     start, end = spline.startSketchPoint, spline.endSketchPoint
-    return (start.geometry.distanceTo(target) <= TOLERANCE
+    return (not spline.isClosed and start.geometry.distanceTo(target) <= TOLERANCE
             and end.geometry.distanceTo(target) <= TOLERANCE
-            and (start == end or spline.isClosed or spline.geometry.isClosed
+            and (start == end or spline.geometry.isClosed
                  or endpoint_coincidence(start, end) is not None))
 
 
@@ -215,6 +219,10 @@ def signed_area(points):
 def update_spline(spline, leading, trailing, targets, nose_index, previous_nose=None):
     if spline.isFixed or spline.isReference or spline.isLinked or not spline.is2D:
         raise AirfoilError("Select an editable, planar fit-point spline.")
+    if spline.isClosed:
+        spline.isClosed = False  # A periodic joint forces both trailing tangents to agree.
+        if spline.isClosed:
+            raise AirfoilError("Fusion could not open the periodic spline at the trailing edge.")
     points = fit_points(spline)
     if signed_area([point.geometry for point in points]) * signed_area(targets) < 0:
         targets = list(reversed(targets))

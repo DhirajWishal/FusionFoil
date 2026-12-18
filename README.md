@@ -1,6 +1,8 @@
 # FusionFoil
 
-FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sketch points. Choose a section from the UIUC Airfoil Coordinates Database or enter a custom NACA 4-digit code. The add-in can refresh airfoils after parameter changes and when you run **Compute All**.
+![FusionFoil logo](Source/airfoil/resources/32x32@2x.png)
+
+FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sketch points. Choose a section from the UIUC Airfoil Coordinates Database, open a local `.dat` file, or enter a custom NACA 4-digit code. The add-in can refresh airfoils after parameter changes and when you run **Compute All**.
 
 ## Airfoil database
 
@@ -17,11 +19,13 @@ To run FusionFoil as a one-off script, create a Python script named `FusionFoil`
 ## Create and update an airfoil
 
 1. Edit a sketch with two distinct points marking the leading and trailing edges. The endpoints of a dimensioned construction line work well.
-2. Choose **Sketch → Create → Airfoil** and select the chord points. In **Find airfoil**, type a name or filename such as `NACA 2412`, `ag35`, or `MH 60`. Pick a result in **Airfoil** and set the fit point count. Clear the search field to choose **Custom NACA 4-digit** and enter a code or unitless Fusion expression.
+2. Click **FusionFoil** on the Sketch toolbar. You can also open it from **Sketch → Create → FusionFoil**. Select the chord points and set the fit point count. Use **Find airfoil** to search the database, click **Open .dat File…** to select a local profile, or clear the search to choose **Custom NACA 4-digit** and enter a code or unitless Fusion expression.
 3. Enable **Auto-update** to refresh the airfoil after its inputs change and Fusion returns to Select. While you edit a sketch, automatic refresh is limited to that sketch.
 4. With the add-in running, run **Compute All** to check the airfoils in the active design, including those with **Auto-update** disabled. Finish any active sketch edit first to refresh the entire design in one pass.
 
-Database profiles use the leading edge and trailing-edge midpoint as chord anchors. For a blunt trailing edge, the spline passes through both surface endpoints and closes at their midpoint. Previously saved NACA and MH 60 airfoils keep their original sampling behavior on refresh.
+Local `.dat` files can contain a Selig-format outline that starts and ends at the trailing edge or Lednicer-format upper and lower surfaces with a point-count row. Each coordinate row contains an X and Y value, and the optional first line names the airfoil. Opening the file sets **Fit points** to the number of coordinate rows. You can edit that value before creating or updating the spline. FusionFoil stores a copy of the coordinates with the spline, so **Auto-update** and **Compute All** still work if the source file moves. To apply changes made to the file, reopen it in **Update** mode.
+
+Database and local profiles use the leading edge and trailing-edge midpoint as chord anchors. **Taper trailing edge** blends the two surfaces to the trailing point and is enabled by default. Clear it when the blunt edge is part of the intended profile. Existing airfoils keep their saved tail treatment. To taper an existing spline, select it in **Update** mode and enable **Taper trailing edge**.
 
 ## Develop locally
 
@@ -32,6 +36,7 @@ The Fusion API (`adsk`) is provided by Autodesk Fusion. Run these checks from th
 ```sh
 python -m compileall -q FusionFoil.py Source
 python -m json.tool FusionFoil.manifest
+python -m unittest discover -s tests
 ```
 
 To verify changes in Fusion, create an airfoil with **Auto-update** off, change the chord dimension, finish the sketch, and run **Compute All**. Check that the spline follows the updated chord points. Repeat with **Auto-update** enabled and check that the spline refreshes after the dimension edit.

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import json
+from pathlib import Path
 import threading
 import traceback
 
@@ -19,6 +20,7 @@ from .sketch import fit_points, outline, outline_matches, trailing_edge_matches,
 
 
 COMMAND_ID = "FusionFoil_Edit"
+COMMAND_RESOURCES = Path(__file__).resolve().with_name("resources")
 REFRESH_ID = "FusionFoil_Refresh"
 EVENT_ID = "FusionFoil.CheckTracked"
 COMPUTE_ALL_ID = "FusionComputeAllCommand"
@@ -48,7 +50,7 @@ class Session:
 
     def start(self, startup):
         self.command = self.ui.commandDefinitions.addButtonDefinition(
-            COMMAND_ID, "Airfoil", "Create or update a sketch airfoil.", ""
+            COMMAND_ID, "FusionFoil", "Create or update a sketch airfoil.", str(COMMAND_RESOURCES)
         )
         listen(self.command.commandCreated, core.CommandCreatedEventHandler, self.open_dialog, self.handlers)
         if self.is_addin:
@@ -56,6 +58,8 @@ class Session:
             if not panel:
                 raise AirfoilError("Fusion's Sketch Create panel is unavailable.")
             self.button = panel.controls.addCommand(self.command)
+            self.button.isPromotedByDefault = True
+            self.button.isPromoted = True
             self.refresh = self.ui.commandDefinitions.addButtonDefinition(
                 REFRESH_ID, "Refresh Airfoil", "Update a tracked sketch airfoil.", ""
             )

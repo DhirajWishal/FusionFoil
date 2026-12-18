@@ -1,4 +1,4 @@
-"""Read the bundled UIUC Selig-format coordinate files."""
+"""Read bundled and local airfoil coordinate files."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -77,21 +77,60 @@ def search_profiles(entries, query):
     return matches
 
 
+def coordinate_pair(line):
+    x, y = map(float, line.replace(",", " ").split())
+    return x, y
+
+
+def distinct_coordinates(rows, label):
+    points = []
+    for x, y in rows:
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("Non-finite coordinate")
+        if not points or (x, y) != points[-1]:
+            points.append((x, y))
+    if len(points) < 5:
+        raise AirfoilError(f"{label} has too few airfoil coordinates.")
+    return tuple(points)
+
+
+def read_dat(path):
+    """Return the ordered outline and the coordinate row count in the file."""
+    if path.suffix.casefold() != ".dat":
+        raise AirfoilError("Choose a .dat airfoil coordinate file.")
+    try:
+        lines = data_lines(path.read_bytes())
+        first = next(lines)
+        try:
+            first_pair = coordinate_pair(first)
+        except ValueError:
+            rows = list(map(coordinate_pair, lines))  # An optional airfoil name precedes the coordinates.
+        else:
+            rows = [first_pair, *map(coordinate_pair, lines)]
+        if rows:
+            upper, lower = rows[0]
+            if upper >= 2 and lower >= 2 and upper.is_integer() and upper + lower == len(rows) - 1:
+                # Lednicer lists each surface from nose to tail. Join them at the nose.
+                split = 1 + int(upper)
+                rows = rows[1:split][::-1] + rows[split:]
+        return distinct_coordinates(rows, path.name), len(rows)
+    except AirfoilError:
+        raise
+    except OSError as error:
+        raise AirfoilError(f"Could not open {path.name}. {error.strerror or ''}".rstrip()) from error
+    except (StopIteration, ValueError) as error:
+        message = f"Could not read {path.name}. Expected two finite numbers per coordinate row."
+        raise AirfoilError(message) from error
+
+
 @lru_cache(maxsize=64)
 def coordinates(identifier):
     entry = profile_entry(identifier)
     try:
         lines = data_lines(entry.path.read_bytes())
         next(lines)  # The first data line is the name.
-        points = []
-        for line in lines:
-            x, y = map(float, line.split())
-            if not (math.isfinite(x) and math.isfinite(y)):
-                raise ValueError("Non-finite coordinate")
-            if not points or (x, y) != points[-1]:
-                points.append((x, y))
+        return distinct_coordinates(map(coordinate_pair, lines), entry.label)
+    except AirfoilError:
+        raise
     except (OSError, StopIteration, ValueError) as error:
         raise AirfoilError(f"Could not read coordinates for {entry.label}.") from error
-    if len(points) < 5:
-        raise AirfoilError(f"{entry.label} has too few airfoil coordinates.")
-    return tuple(points)

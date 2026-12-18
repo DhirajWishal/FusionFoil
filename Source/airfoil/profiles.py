@@ -10,6 +10,7 @@ from .database import UIUC_PREFIX, coordinates
 
 
 CUSTOM = "Custom NACA 4-digit"
+DAT = "Custom DAT file"
 NOSE = (0.0, 0.0)
 TAIL = (1.0, 0.0)
 TRAILING_EDGE_TOLERANCE = 1e-5  # Fraction of the chord.
@@ -49,12 +50,13 @@ def interpolate_surface(surface, x):
     if index + 2 < len(surface):
         x_next, y_next = surface[index + 2]
         right_slope = limited_slope(slope, (y_next - y1) / (x_next - x1))
-    fraction = (u - x0) / width
+    return cubic_value(y0, y1, width * left_slope, width * right_slope, (u - x0) / width)
+
+
+def cubic_value(start, end, start_tangent, end_tangent, fraction):
     complement = 1.0 - fraction
-    return (complement ** 2 * ((1.0 + 2.0 * fraction) * y0
-                              + fraction * width * left_slope)
-            + fraction ** 2 * ((3.0 - 2.0 * fraction) * y1
-                               - complement * width * right_slope))
+    return (complement ** 2 * ((1.0 + 2.0 * fraction) * start + fraction * start_tangent)
+            + fraction ** 2 * ((3.0 - 2.0 * fraction) * end - complement * end_tangent))
 
 
 def limited_slope(left, right):
@@ -83,14 +85,14 @@ def section_point(profile, x, upper):
     return x - side * math.sin(angle), mean_y + side * math.cos(angle)
 
 
-def database_surfaces(profile):
-    points = coordinates(profile)
+@lru_cache(maxsize=64)
+def coordinate_surfaces(points):
     tail_x, tail_y = ((a + b) / 2 for a, b in zip(points[0], points[-1]))
     nose_index = max(range(len(points)), key=lambda index: math.dist(points[index], (tail_x, tail_y)))
     nose_x, nose_y = points[nose_index]
     dx, dy = tail_x - nose_x, tail_y - nose_y
     scale = dx * dx + dy * dy
-    if not scale or not 0 < nose_index < len(points) - 1:
+    if not math.isfinite(scale) or not scale or not 0 < nose_index < len(points) - 1:
         raise AirfoilError("The coordinate file must trace both sides of an airfoil from the trailing edge.")
 
     normalized = [
@@ -98,42 +100,77 @@ def database_surfaces(profile):
          ((y - nose_y) * dx - (x - nose_x) * dy) / scale)
         for x, y in points
     ]
-    # The supplied 30P-30N elements run clockwise. Use upper-to-lower order for every profile.
+    # Some files run clockwise. Use upper-to-lower order for every profile.
     area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2)
                in zip(normalized, normalized[1:] + normalized[:1]))
-    if area < 0:
-        return normalized[nose_index:], normalized[nose_index::-1]
-    return normalized[nose_index::-1], normalized[nose_index:]
+    if not math.isfinite(area) or not area:
+        raise AirfoilError("The coordinate file must enclose an airfoil with nonzero thickness.")
+    before_nose = tuple(normalized[nose_index::-1])
+    after_nose = tuple(normalized[nose_index:])
+    return (after_nose, before_nose) if area < 0 else (before_nose, after_nose)
 
 
-def sample_surface(points, intervals):
-    # Arc length keeps the coordinate order, including overhangs at rounded noses.
-    distances = list(accumulate((math.dist(a, b) for a, b in zip(points, points[1:])), initial=0.0))
-    blunt = math.dist(points[-1], TAIL) > TRAILING_EDGE_TOLERANCE
-    if blunt:
+@lru_cache(maxsize=128)
+def surface_interpolation(points):
+    # Interpolate both axes over distance so a rounded nose can overhang the chord.
+    widths = [math.dist(a, b) for a, b in zip(points, points[1:])]
+    distances = tuple(accumulate(widths, initial=0.0))
+    secants = [tuple((end - start) / width for start, end in zip(a, b))
+               for a, b, width in zip(points, points[1:], widths)]
+    tangents = [secants[0]]
+    for left, right, left_width, right_width in zip(secants, secants[1:], widths, widths[1:]):
+        # The weighted harmonic mean keeps each coordinate within its source span.
+        left_weight = 2.0 * right_width + left_width
+        right_weight = right_width + 2.0 * left_width
+        tangents.append(tuple(
+            (left_weight + right_weight) / (left_weight / a + right_weight / b)
+            if a * b > 0.0 else 0.0
+            for a, b in zip(left, right)
+        ))
+    return distances, (*tangents, secants[-1])
+
+
+def sample_surface(points, intervals, taper):
+    distances, tangents = surface_interpolation(points)
+    tip = points[-1]
+    keep_blunt = not taper and math.dist(tip, TAIL) > TRAILING_EDGE_TOLERANCE
+    if keep_blunt:
         intervals -= 1  # Reserve one interval from the surface endpoint to the seam.
     samples = [NOSE]
     for index in range(1, intervals):
-        distance = distances[-1] * (1.0 - math.cos(math.pi * index / intervals)) / 2.0
+        fraction = index / intervals
+        cosine = (1.0 - math.cos(math.pi * fraction)) / 2.0
+        # Keep extra resolution near the ends with a minimum step proportional to 1/N.
+        progress = (fraction + cosine) / 2.0
+        distance = distances[-1] * progress
         after = bisect_right(distances, distance)
         before = after - 1
-        fraction = (distance - distances[before]) / (distances[after] - distances[before])
-        samples.append(tuple(a + fraction * (b - a) for a, b in zip(points[before], points[after])))
-    if blunt:
-        samples.append(points[-1])
+        width = distances[after] - distances[before]
+        local = (distance - distances[before]) / width
+        # Blend the tip correction in gradually so there is no separate cap or kink.
+        correction = progress ** 3 if taper else 0.0
+        samples.append(tuple(
+            cubic_value(a, b, da * width, db * width, local) + correction * (target - source)
+            for a, b, da, db, target, source in zip(
+                points[before], points[after], tangents[before], tangents[after], TAIL, tip
+            )
+        ))
+    if keep_blunt:
+        samples.append(tip)
     samples.append(TAIL)
     return samples
 
 
-def section_outline(profile, count, flipped):
+def section_outline(profile, count, flipped, taper=False):
     first = count // 2
     last = count - first
 
-    if profile.startswith(UIUC_PREFIX):
-        upper, lower = database_surfaces(profile)
+    if isinstance(profile, tuple) or profile.startswith(UIUC_PREFIX):
+        points = profile if isinstance(profile, tuple) else coordinates(profile)
+        upper, lower = coordinate_surfaces(points)
         if flipped:
             upper, lower = lower, upper
-        points = sample_surface(upper, first)[:0:-1] + sample_surface(lower, last)
+        points = sample_surface(upper, first, taper)[:0:-1] + sample_surface(lower, last, taper)
         if flipped:
             points = [(x, -y) for x, y in points]
         return points, first
