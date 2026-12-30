@@ -21,7 +21,7 @@ PREFERENCES = Path.home() / ".fusion-airfoil.json"
 MIN_POINTS, MAX_POINTS = 9, 121
 DEFAULTS = {
     "mode": "Create", "profile": "uiuc:naca2412", "code": "2412",
-    "count": "41", "flip": False, "flip_expression": "", "watch": False, "taper": True,
+    "count": "41", "flip": False, "flip_expression": "", "watch": False, "taper": True, "fixed": False,
 }
 
 

@@ -16,7 +16,7 @@ from .settings import (
     DEFAULTS, PREFERENCES, fit_point_limits, input_signature, read_json,
     resolve_settings, save_airfoil, save_preferences,
 )
-from .sketch import TOLERANCE, create_spline, outline, update_spline, verify_outline
+from .sketch import TOLERANCE, create_spline, outline, set_spline_fixed, update_spline, verify_outline
 
 
 PROFILE_LIST_LIMIT = 60
@@ -70,10 +70,14 @@ class AirfoilDialog:
             "flip_expression", "Flip override", defaults["flip_expression"]
         )
         self.flip_expression.tooltip = "Optional unitless expression. 0 uses standard up and 1 flips it."
+        self.create_fixed = defaults["fixed"]
+        self.fixed = self.inputs.addBoolValueInput("fixed", "Fixed spline", True, "", self.create_fixed)
+        self.fixed.tooltip = "Lock the spline in the sketch. Auto-update can still refresh it."
         self.watch = self.inputs.addBoolValueInput("watch", "Auto-update", True, "", defaults["watch"])
         self.watch.tooltip = "Refresh this spline when its inputs change. Requires the add-in to be running."
         self.status = self.inputs.addTextBoxCommandInput("status", "", "", 2, True)
         self.update_visibility()
+        self.update_fixed_toggle()
         listen(command.activate, core.CommandEventHandler, self.activate, self.handlers)
         listen(command.inputChanged, core.InputChangedEventHandler, self.changed, self.handlers)
         listen(command.preSelect, core.SelectionEventHandler, self.preselect, self.handlers)
@@ -131,6 +135,12 @@ class AirfoilDialog:
         self.flip.isEnabled = not self.flip_expression.value.strip()
         self.command.okButtonText = "Update" if update else "Create"
 
+    def update_fixed_toggle(self):
+        updating = self.mode.selectedItem.name == "Update"
+        spline = self.selected(self.spline, fusion.SketchFittedSpline) if updating else None
+        self.fixed.isEnabled = not updating or spline is not None
+        self.fixed.value = spline.isFixed if spline else self.create_fixed
+
     def settings(self):
         profile = self.selected_profile()
         if profile is None:
@@ -139,7 +149,7 @@ class AirfoilDialog:
             "mode": self.mode.selectedItem.name, "profile": profile,
             "code": self.code.value.strip(), "count": self.count.value.strip(),
             "flip": self.flip.value, "flip_expression": self.flip_expression.value.strip(),
-            "watch": self.watch.value, "taper": self.taper.value,
+            "watch": self.watch.value, "taper": self.taper.value, "fixed": self.fixed.value,
         }
         if profile == DAT:
             settings["dat_file"] = self.dat_file
@@ -180,6 +190,10 @@ class AirfoilDialog:
             self.populate_profiles(self.selected_profile())
         if field.id in ("mode", "profile", "profile_search", "flip_expression"):
             self.update_visibility()
+        if field.id in ("mode", "spline"):
+            self.update_fixed_toggle()
+        if field.id == "fixed" and self.mode.selectedItem.name == "Create":
+            self.create_fixed = self.fixed.value
         selection = core.SelectionCommandInput.cast(field)
         if field.id == "mode" or (selection and selection.selectionCount):
             self.focus_next_selection()
@@ -246,10 +260,11 @@ class AirfoilDialog:
             targets, nose_index = outline(*resolved, nose, tail)
             if settings["mode"] == "Update":
                 spline = self.selected(self.spline, fusion.SketchFittedSpline)
-                update_spline(spline, leading, trailing, targets, nose_index)
+                update_spline(spline, leading, trailing, targets, nose_index, fixed=settings["fixed"])
             else:
                 spline = create_spline(self.sketch, targets)
                 verify_outline(spline, targets)
+                set_spline_fixed(spline, settings["fixed"])
             save_airfoil(spline, settings, leading, trailing, input_signature(resolved, nose, tail))
             self.saved_settings = settings
         except Exception as error:

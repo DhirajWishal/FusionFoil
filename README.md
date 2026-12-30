@@ -12,7 +12,7 @@ FusionFoil is an Autodesk Fusion add-in that creates airfoil splines from two sk
 
 1. In Fusion, open **Utilities → Scripts and Add-Ins** and choose **+ → Script or add-in from device**.
 2. Select the `FusionFoil` repository folder containing [FusionFoil.py](FusionFoil.py), [FusionFoil.manifest](FusionFoil.manifest), `Source`, and `Database`.
-3. Select **FusionFoil** on the **Add-Ins** tab and click **Run**. Enable **Run on Startup** if you want it to start with Fusion.
+3. FusionFoil is set to load automatically when Fusion opens. To use it immediately, select **FusionFoil** on the **Add-Ins** tab and click **Run**. For an existing installation, check that **Run on Startup** is enabled.
 
 To run FusionFoil as a one-off script, create a Python script named `FusionFoil`, copy in [FusionFoil.py](FusionFoil.py), [Source](Source), and [Database](Database), and keep Fusion's generated script manifest. Start the script while editing a sketch. Automatic updates and **Compute All** integration require the add-in.
 
@@ -22,6 +22,8 @@ To run FusionFoil as a one-off script, create a Python script named `FusionFoil`
 2. Click **FusionFoil** on the Sketch toolbar. You can also open it from **Sketch → Create → FusionFoil**. Select the chord points and set the fit point count. Use **Find airfoil** to search the database, click **Open .dat File…** to select a local profile, or clear the search to choose **Custom NACA 4-digit** and enter a code or unitless Fusion expression.
 3. Enable **Auto-update** to refresh the airfoil after its inputs change and Fusion returns to Select. While you edit a sketch, automatic refresh is limited to that sketch.
 4. With the add-in running, run **Compute All** to check the airfoils in the active design, including those with **Auto-update** disabled. Finish any active sketch edit first to refresh the entire design in one pass.
+
+Enable **Fixed spline** in **Create** or **Update** mode to lock the spline in the sketch. In **Update** mode, the checkbox reflects the selected spline's current state. **Auto-update** and **Compute All** temporarily unfix a fixed spline when its shape needs to change and fix it again afterward.
 
 Local `.dat` files can contain a Selig-format outline that starts and ends at the trailing edge or Lednicer-format upper and lower surfaces with a point-count row. Each coordinate row contains an X and Y value, and the optional first line names the airfoil. Opening the file sets **Fit points** to the number of coordinate rows. You can edit that value before creating or updating the spline. FusionFoil stores a copy of the coordinates with the spline, so **Auto-update** and **Compute All** still work if the source file moves. To apply changes made to the file, reopen it in **Update** mode.
 
@@ -39,4 +41,4 @@ python -m json.tool FusionFoil.manifest
 python -m unittest discover -s tests
 ```
 
-To verify changes in Fusion, create an airfoil with **Auto-update** off, change the chord dimension, finish the sketch, and run **Compute All**. Check that the spline follows the updated chord points. Repeat with **Auto-update** enabled and check that the spline refreshes after the dimension edit.
+To verify changes in Fusion, create an airfoil with **Fixed spline** enabled and **Auto-update** off, change the chord dimension, finish the sketch, and run **Compute All**. Check that the spline follows the updated chord points and stays fixed. Repeat with **Auto-update** enabled and check that the spline refreshes after the dimension edit and stays fixed. Select the spline in **Update** mode, clear **Fixed spline**, and check that applying the update leaves the spline unfixed.

@@ -6,7 +6,7 @@
     "": "Create and update airfoil splines from sketch chord points."
   },
   "version": "1.0.0",
-  "runOnStartup": false,
+  "runOnStartup": true,
   "supportedOS": "windows|mac",
   "editEnabled": true,
   "iconFilename": "Source/airfoil/resources/32x32@2x.png"

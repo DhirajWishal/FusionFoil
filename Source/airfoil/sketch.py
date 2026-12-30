@@ -216,9 +216,29 @@ def signed_area(points):
                for a, b in zip(points, points[1:]))
 
 
-def update_spline(spline, leading, trailing, targets, nose_index, previous_nose=None):
-    if spline.isFixed or spline.isReference or spline.isLinked or not spline.is2D:
+def set_spline_fixed(spline, fixed):
+    if spline.isFixed != fixed:
+        spline.isFixed = fixed
+        if spline.isFixed != fixed:
+            action = "fix" if fixed else "unfix"
+            raise AirfoilError(f"Fusion could not {action} the spline.")
+
+
+def update_spline(spline, leading, trailing, targets, nose_index, previous_nose=None, *, fixed=None):
+    """Reshape a spline, preserving its current fixed state for automatic refreshes."""
+    if spline.isReference or spline.isLinked or not spline.is2D:
         raise AirfoilError("Select an editable, planar fit-point spline.")
+    was_fixed = spline.isFixed
+    try:
+        set_spline_fixed(spline, False)
+        _reshape_spline(spline, leading, trailing, targets, nose_index, previous_nose)
+        set_spline_fixed(spline, was_fixed if fixed is None else fixed)
+    except Exception:
+        set_spline_fixed(spline, was_fixed)
+        raise
+
+
+def _reshape_spline(spline, leading, trailing, targets, nose_index, previous_nose):
     if spline.isClosed:
         spline.isClosed = False  # A periodic joint forces both trailing tangents to agree.
         if spline.isClosed:
